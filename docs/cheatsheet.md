@@ -1,6 +1,3 @@
-<!-- SPDX-License-Identifier: LGPL-3.0-only -->
-<!-- SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev> -->
-
 # spotify cheatsheet
 
 Every export of `@skiffyard/spotify`, a client for the Spotify™ Web API.
