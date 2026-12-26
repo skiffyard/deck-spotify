@@ -13,6 +13,7 @@ Metadata and control only: the deck never streams, downloads or stores audio.
 | [Catalog](catalog.md) | search, tracks, albums, artists, markets |
 | [Library and playlists](library.md) | `me`, saved items, `/me/library`, playlists and their items |
 | [Player](player.md) | playback state, devices, queue, commands, Premium |
+| [A local app](local-app.md) | behind a home router: sign-in without a public address, servers without a browser, polling |
 | [Errors and limits](errors.md) | `SpotifyError` and its reasons, rate limits, quota, caps, `call` |
 | [Cheatsheet](cheatsheet.md) | every export |
 | [Design](design.md) | Spotify's terms, the tier, decisions, security, testing |

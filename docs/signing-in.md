@@ -70,6 +70,7 @@ The code exchange sends the verifier and no secret. A program that receives
 the redirect elsewhere, such as an app opened through its own scheme, reads the
 code with `oauth.codeFromRedirect`. Use the deck's `exchangeCode`:
 `oauth.exchangeCode` refuses a scheme without a dot, such as `my-app-login`.
+For a server without a browser see [A local app](local-app.md).
 
 | Redirect URI | Accepted |
 |---|---|

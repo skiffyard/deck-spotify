@@ -37,7 +37,9 @@ if ($p.active) {
 }
 ```
 
-`examples/signin.j` signs a user in and writes the token file.
+`examples/signin.j` signs a user in and writes the token file. A program behind
+a home router needs no public address: see
+[A local app](https://skiffyard.github.io/deck-spotify/local-app.html).
 
 ## Requirements
 
