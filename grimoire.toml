@@ -1,0 +1,33 @@
+# Grimoire book configuration for the @skiffyard/spotify documentation.
+
+[book]
+title = "@skiffyard/spotify"
+description = "A Web API client for Spotify: catalog, library, playlists and player control"
+language = "en"
+src = "docs"
+
+[build]
+out = "site"
+clean = true
+jobs = 0
+
+[html]
+theme = "nordic"
+mode = "auto"
+navPosition = "left"
+tocPosition = "right"
+tocDepth = 3
+sectionNumbers = true
+titleUrl = "https://skiffyard.github.io/deck-spotify/"
+repoUrl = "https://github.com/skiffyard/deck-spotify"
+repoLabel = "Source"
+editUrl = "https://github.com/skiffyard/deck-spotify/edit/main/docs/{path}"
+
+[highlight]
+enabled = true
+
+[search]
+enabled = true
+
+[pdf]
+enabled = false

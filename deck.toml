@@ -1,0 +1,20 @@
+[package]
+name = "@skiffyard/spotify"
+version = "0.1.0"
+description = "A Web API client for Spotify: catalog, library, playlists and player control"
+license = "LGPL-3.0-only"
+authors = ["mplx <mplx@jennifer-lang.dev>"]
+# The deck talks to the Spotify Web API and accounts service over HTTPS, so it
+# opens sockets. No `exec`, no `sql`. A token file is written through the
+# core `oauth` module (`oauth.save`), which is not a capability.
+capabilities = ["net"]
+keywords = ["spotify", "web-api", "music", "playlists", "player", "oauth2", "pkce"]
+
+[package.urls]
+deck = "https://raw.githubusercontent.com/skiffyard/deck-spotify/main/deck.toml"
+homepage = "https://github.com/skiffyard/deck-spotify"
+manual = "https://skiffyard.github.io/deck-spotify/"
+
+# Only the default binary: `jennifer-tiny` has no `net` capability.
+[engines]
+jennifer = ">=0.31.0"
