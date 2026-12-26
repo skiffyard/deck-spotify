@@ -31,7 +31,7 @@ def cfg as oauth.Config init spotify.userConfig(
 def srv as httpd.Server init httpd.listen("127.0.0.1:8000");
 def req as oauth.AuthRequest init spotify.authorize($cfg, "http://127.0.0.1:8000/callback");
 io.printf("open this in your browser:\n%s\n", $req.url);
-def tok as oauth.Token init oauth.exchangeCode($cfg, $req, oauth.awaitCode($req, $srv));
+def tok as oauth.Token init spotify.exchangeCode($cfg, $req, oauth.awaitCode($req, $srv));
 httpd.shutdown($srv);
 oauth.save("spotify-token.json", $tok);
 def c as spotify.Client init spotify.userClient($cfg, $tok);

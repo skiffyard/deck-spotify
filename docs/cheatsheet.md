@@ -97,8 +97,9 @@ negative one is refused; so is a bad URL or market, before any request.
 | `appConfig(clientId, clientSecret)` | `oauth.Config` | settings for the application's own token (client credentials) |
 | `userConfig(clientId, scopes)` | `oauth.Config` | settings for a user's sign-in (authorization code with PKCE, no secret) |
 | `configAt(accountsUrl, clientId, clientSecret, scopes)` | `oauth.Config` | the same on another accounts service |
-| `isValidRedirect(redirectUri)` | `bool` | https; http on `127.0.0.1` / `[::1]` with a port 1 to 65535; an app scheme; never `localhost` |
+| `isValidRedirect(redirectUri)` | `bool` | https; http on `127.0.0.1` / `[::1]` with a port 1 to 65535; an app scheme (`my-app-login://callback`); never `localhost` |
 | `authorize(cfg, redirectUri)` | `oauth.AuthRequest` | start a sign-in: the URL to open, the PKCE verifier and `state` |
+| `exchangeCode(cfg, req, code)` | `oauth.Token` | the user's token for the code the redirect brought |
 | `appClient(cfg, opts?)` | `Client` | a client on the application's token (catalog only) |
 | `userClient(cfg, token, opts?)` | `Client` | a client on a user's token |
 | `fromTokenFile(cfg, path, opts?)` | `Client` | a user client on a file from `oauth.save`, renewed tokens saved back to `path` |

@@ -15,6 +15,30 @@ the redirect URI and keeps the token fresh.
 The implicit grant is gone (Spotify removed it on 27 November 2025); the deck
 offers no way to it.
 
+## Getting a client ID
+
+Both kinds of token need an app registered with Spotify. Its client ID is the
+`clientId` of `userConfig` and `appConfig`.
+
+1. Sign in to the [Developer Dashboard](https://developer.spotify.com/dashboard)
+   with the Spotify account that will own the app. The Web API needs that
+   account to have Premium.
+2. Choose **Create app** and enter an app name and a description. Users see
+   both when they sign in. Spotify's guidelines do not allow "Spotify" in the
+   app name.
+3. Add a redirect URI: `http://127.0.0.1:8000/callback` for the example below.
+   The form wants one even if you only use the application's own token.
+4. Accept the Developer Terms of Service and the Design Guidelines, then
+   choose **Save**.
+5. Copy the **Client ID** from the app's page. **View client secret** shows the
+   secret, which only `appConfig` needs.
+
+A new app is on the Personal tier: besides the owner, up to five Spotify users
+can use it, once you add them under **User Management**.
+
+The client ID is not a secret; it is part of every sign-in URL. If the client
+secret gets out, replace it with **Rotate client secret**.
+
 ## The application's token
 
 ```jennifer
@@ -36,20 +60,24 @@ def cfg as oauth.Config init spotify.userConfig($id,
 def srv as httpd.Server init httpd.listen("127.0.0.1:8000");
 def req as oauth.AuthRequest init spotify.authorize($cfg, "http://127.0.0.1:8000/callback");
 io.printf("open %s\n", $req.url);
-def tok as oauth.Token init oauth.exchangeCode($cfg, $req, oauth.awaitCode($req, $srv));
+def tok as oauth.Token init spotify.exchangeCode($cfg, $req, oauth.awaitCode($req, $srv));
 httpd.shutdown($srv);
 def c as spotify.Client init spotify.userClient($cfg, $tok);
 ```
 
 `authorize` makes a fresh PKCE verifier (S256) and `state` for each sign-in.
 The code exchange sends the verifier and no secret. A program that receives
-the redirect elsewhere reads the code with `oauth.codeFromRedirect`.
+the redirect elsewhere, such as an app opened through its own scheme, reads the
+code with `oauth.codeFromRedirect`. Use the deck's `exchangeCode`:
+`oauth.exchangeCode` refuses a scheme without a dot, such as `my-app-login`.
 
 | Redirect URI | Accepted |
 |---|---|
 | `https://example.org/callback` | yes |
 | `http://127.0.0.1:8000/callback`, `http://[::1]:8000/callback` | yes: loopback literal with a port |
-| `com.example.app:/callback` | yes: an app scheme named like a reverse domain |
+| `my-app-login://callback` | yes: a scheme of your own, for a mobile or desktop app |
+| `com.example.app:/callback` | yes: a single `/` needs a scheme named like a reverse domain |
+| `my-app-login:/callback` | no: `://` and a name, or a reverse domain |
 | `http://localhost:8000/callback` | no: Spotify refuses `localhost` |
 | `http://127.0.0.1/callback` | no: a loopback URI needs a port |
 | `http://example.org/callback` | no: plain http off the loopback |

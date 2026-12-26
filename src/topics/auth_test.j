@@ -66,7 +66,10 @@ func testRedirectRules() {
         "https://example.org:8443/cb",
         "http://127.0.0.1:8000/callback",
         "http://[::1]:8000/callback",
-        "com.example.app:/callback"
+        "com.example.app:/callback",
+        "com.example.app://callback",
+        "my-app-login://callback",
+        "my-app-login://callback/done"
     ]) {
         testing.assertTrue(isValidRedirect($good));
     }
@@ -79,6 +82,14 @@ func testRedirectRules() {
         "http://127.0.0.1:8000/a%20b",
         "https://exa mple.org/cb",
         "myapp:/callback",
+        "my-app-login://",
+        "my-app-login:///callback",
+        "my-app-login://callback:80/x",
+        "my-app-login://user@callback",
+        "my-app-login://callback#frag",
+        "my_app://callback",
+        "javascript://callback",
+        "file://callback/x",
         "http://127.0.0.1:0/callback",
         "http://127.0.0.1:65536/callback",
         "http://127.0.0.1:99999/callback",
@@ -87,6 +98,32 @@ func testRedirectRules() {
     ]) {
         testing.assertFalse(isValidRedirect($badUri));
     }
+}
+
+func testAnAppSchemeSignsIn() {
+    def cfg as oauth.Config init userConfig(CID, ["user-read-playback-state"]);
+    def req as oauth.AuthRequest init authorize($cfg, "my-app-login://callback");
+    def q as map of string to string init uri.parseQuery(strings.split($req.url, "?")[1]);
+    testing.assertEqual($q["redirect_uri"], "my-app-login://callback");
+    testing.assertEqual(
+        oauth.codeFromRedirect($req, "my-app-login://callback?code=abc&state=" + $req.state),
+        "abc");
+    # the rest of the URL is as for any other redirect URI
+    testing.assertEqual($q["state"], $req.state);
+    testing.assertEqual($q["client_id"], CID);
+    testing.assertEqual($q["response_type"], "code");
+    testing.assertEqual($q["scope"], "user-read-playback-state");
+    testing.assertEqual($q["code_challenge"], s256($req.verifier));
+    testing.assertEqual($q["code_challenge_method"], "S256");
+    testing.assertFalse(strings.contains($req.url, "com.example.app"));
+    # a redirect to another app is refused
+    def kind as string init "";
+    try {
+        oauth.codeFromRedirect($req, "other-app://callback?code=abc&state=" + $req.state);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "oauth");
 }
 
 func testAuthorizeUsesPkce() {
@@ -134,6 +171,119 @@ func testCodeExchangeSendsTheVerifier() {
     testing.assertEqual($form["code_verifier"], $req.verifier);
     testing.assertFalse(maps.has($form, "client_secret"));
     testing.assertEqual($seen[1].auth, "Bearer at-1");
+}
+
+# appSignIn is a sign-in on an app scheme without a dot.
+func appSignIn(cfg as oauth.Config) {
+    return authorize($cfg, "my-app-login://callback");
+}
+
+func testCodeExchangeOnAnAppScheme() {
+    def f as Fake init fake([tokenReply("at-1", "rt-1"), ok(USER)]);
+    def cfg as oauth.Config init cfgOf($f);
+    def req as oauth.AuthRequest init appSignIn($cfg);
+    def tok as oauth.Token init exchangeCode($cfg, $req, "abc");
+    testing.assertEqual($tok.refreshToken, "rt-1");
+    testing.assertEqual($tok.scope, "user-read-private");
+    testing.assertFalse(oauth.isExpired($tok));
+    me(userClient($cfg, $tok, at($f)));
+    def seen as list of Seen init finish($f);
+    testing.assertEqual(
+        uri.parseQuery($seen[0].body),
+        {
+            "grant_type": "authorization_code",
+            "code": "abc",
+            "redirect_uri": "my-app-login://callback",
+            "client_id": CID,
+            "code_verifier": $req.verifier
+        });
+    testing.assertEqual($seen[1].auth, "Bearer at-1");
+}
+
+func testCodeExchangeOnALoopbackAddress() {
+    def f as Fake init fake([tokenReply("at-1", "rt-1")]);
+    def cfg as oauth.Config init cfgOf($f);
+    def req as oauth.AuthRequest init authorize($cfg, "http://127.0.0.1:8000/callback");
+    testing.assertEqual(exchangeCode($cfg, $req, "abc").accessToken, "at-1");
+    def seen as list of Seen init finish($f);
+    testing.assertEqual(
+        uri.parseQuery($seen[0].body)["redirect_uri"],
+        "http://127.0.0.1:8000/callback");
+}
+
+func testARefusedAppSchemeExchangeIsAnOAuthError() {
+    def f as Fake init fake([
+        reply(400, '{"error":"invalid_grant","error_description":"Invalid authorization code"}'),
+        reply(503, "<html>")
+    ]);
+    def cfg as oauth.Config init cfgOf($f);
+    def req as oauth.AuthRequest init appSignIn($cfg);
+    try {
+        exchangeCode($cfg, $req, "abc");
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "oauth");
+        testing.assertEqual($e.errorCode, "invalid_grant");
+        testing.assertEqual($e.status, 400);
+    }
+    try {
+        exchangeCode($cfg, $req, "abc");
+        missed();
+    } catch (e) {
+        testing.assertEqual($e.kind, "oauth");
+        testing.assertEqual($e.status, 503);
+    }
+    finish($f);
+}
+
+func testAMalformedAppSchemeTokenIsRefused() {
+    def bodies as list of string init [
+        "null",
+        "not json",
+        '{"token_type":"Bearer"}',
+        '{"access_token":"a"}',
+        '{"access_token":7,"token_type":"Bearer"}',
+        '{"access_token":"a","token_type":"Bearer","expires_in":0}',
+        '{"access_token":"a","token_type":"Bearer","expires_in":"3600"}'
+    ];
+    for (def body in $bodies) {
+        def f as Fake init fake([ok($body)]);
+        def cfg as oauth.Config init cfgOf($f);
+        try {
+            exchangeCode($cfg, appSignIn($cfg), "abc");
+            missed();
+        } catch (e) {
+            testing.assertEqual($e.kind, "spotify");
+            testing.assertEqual($e.reason, "reply");
+        }
+        finish($f);
+    }
+}
+
+func testCodeExchangeRefusesBadInput() {
+    def cfg as oauth.Config init userConfig(CID, []);
+    def req as oauth.AuthRequest init appSignIn($cfg);
+    try {
+        exchangeCode($cfg, $req, "");
+        missed();
+    } catch (e) {
+        isInput($e);
+    }
+    def elsewhere as oauth.Config init $cfg;
+    $elsewhere.tokenUrl = "http://example.org/token";
+    try {
+        exchangeCode($elsewhere, $req, "abc");
+        missed();
+    } catch (e) {
+        isInput($e);
+    }
+    $req.redirectUri = "http://localhost:8000/callback";
+    try {
+        exchangeCode($cfg, $req, "abc");
+        missed();
+    } catch (e) {
+        isInput($e);
+    }
 }
 
 func testAppClientUsesClientCredentials() {

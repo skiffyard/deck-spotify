@@ -42,7 +42,7 @@ for (def t in spotify.searchTracks($c, "artist:Carly Rae Jepsen", 5)) {
 | Needs | Notes |
 |---|---|
 | Jennifer 0.31.0 or newer, default binary | capability `net`; not `jennifer-tiny` |
-| an app in Spotify's Developer Dashboard | its client id; the secret only for `appConfig` |
+| an app in Spotify's Developer Dashboard | its client id ([how to get one](signing-in.md#getting-a-client-id)); the secret only for `appConfig` |
 | Spotify Premium | for the app owner (Personal tier), and for every player call |
 
 ## Your app and Spotify's terms

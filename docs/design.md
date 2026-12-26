@@ -38,6 +38,7 @@ Not in scope:
 | Changes to the Web API, 2024-11-27 | https://developer.spotify.com/blog/2024-11-27-changes-to-the-web-api | closed endpoints |
 | OAuth migration reminder, 2025-10-14 | https://developer.spotify.com/blog/2025-10-14-reminder-oauth-migration-27-nov-2025 | implicit grant, redirect URIs |
 | Redirect URIs | https://developer.spotify.com/documentation/web-api/concepts/redirect_uri | redirect rules |
+| Apps | https://developer.spotify.com/documentation/web-api/concepts/apps | registering an app, client ID and secret |
 | PKCE, refreshing tokens, client credentials | https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow, `.../refreshing-tokens`, `.../client-credentials-flow` | the grants, rotation |
 | Rate limits and quotas | https://developer.spotify.com/documentation/web-api/concepts/rate-limits | 429, `Retry-After`, quota |
 | Scopes | https://developer.spotify.com/documentation/web-api/concepts/scopes | scope per endpoint |
@@ -99,6 +100,11 @@ new names first (`items`, `items.item`) and the old ones (`tracks`,
   old refresh token only when the reply has none). `@deckyard/oauthext`
   holds Google and Microsoft presets only; the Spotify endpoints are two
   URLs in `configAt`. Same as `@deckyard/onedrive`.
+- **App schemes without a dot.** Spotify takes `my-app-login://callback`; core
+  `oauth` follows RFC 8252 and wants a scheme named like a reverse domain, in
+  `authorize` and `exchangeCode` both. For such a URI `authorize` puts it into
+  a request core `oauth` built for a stand-in, and `exchangeCode` sends the
+  token request itself. Every other URI goes through core.
 - **Client credentials in the form body.** Core `oauth` sends `client_id`
   and `client_secret` in the body (RFC 6749 allows it); Spotify's tutorials
   show a Basic header. Not tried against the live service.

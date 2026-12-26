@@ -27,7 +27,7 @@
  * | topic | covers |
  * | --- | --- |
  * | `core` | `Client`, `Options`, `SpotifyError`, `token`, `call` |
- * | `auth` | `SCOPES`, `appConfig`, `userConfig`, `configAt`, `isValidRedirect`, `authorize`, the clients |
+ * | `auth` | `SCOPES`, `appConfig`, `userConfig`, `configAt`, `isValidRedirect`, `authorize`, `exchangeCode`, the clients |
  * | `model` | ids and URIs, `Track`, `Album`, `Artist`, `Playlist`, `User`, ... |
  * | `catalog` | `searchTracks`, `track`, `tracks`, `album`, `albumTracks`, `artist`, `artistAlbums`, ... |
  * | `library` | `me`, `savedTracks`, `savedAlbums`, `saveToLibrary`, `removeFromLibrary`, `inLibrary` |

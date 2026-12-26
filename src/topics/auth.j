@@ -34,8 +34,33 @@ export def const SCOPES as list of string init [
 # a client id: 32 lower-case hex digits
 def const CLIENT_ID_PATTERN as string init '^[0-9a-f]{32}$';
 
-# a private-use redirect scheme, named like a reverse domain
-def const APP_SCHEME as string init '^[a-z][a-z0-9+-]*(\.[a-z][a-z0-9+-]*)+$';
+# an app's redirect scheme named like a reverse domain, which may stand before
+# a path alone (`com.example.app:/callback`)
+def const DOMAIN_SCHEME as string init '^[a-z][a-z0-9+-]*(\.[a-z][a-z0-9+-]*)+$';
+
+# any app's redirect scheme, for the form `my-app-login://callback`
+def const APP_SCHEME as string init '^[a-z][a-z0-9+.-]*$';
+
+# what follows `://` in that form
+def const APP_HOST as string init '^[A-Za-z0-9._-]+$';
+
+# the redirect URI core `oauth` is given in place of one it refuses
+def const STAND_IN as string init "com.example.app:/callback";
+
+# schemes with a meaning of their own, which no app may claim
+def const TAKEN_SCHEMES as list of string init [
+    "about",
+    "blob",
+    "data",
+    "file",
+    "ftp",
+    "javascript",
+    "mailto",
+    "tel",
+    "vbscript",
+    "ws",
+    "wss"
+];
 
 /**
  * The OAuth2 settings for an application's own token (the client
@@ -121,8 +146,9 @@ export func configAt(
 /**
  * Whether Spotify accepts a redirect URI: https; plain http only on the
  * loopback literals `127.0.0.1` and `[::1]` with a port, 1 to 65535
- * (`localhost` is refused); or a private-use scheme named like a reverse domain
- * (`com.example.app:/callback`). No fragment, user part or white space.
+ * (`localhost` is refused); or an app's own scheme, as `my-app-login://callback`
+ * or, named like a reverse domain, `com.example.app:/callback`. No fragment,
+ * user part or white space, and no port after an app scheme.
  *
  * @param redirectUri {string} the redirect URI
  * @return {bool} whether it is accepted
@@ -151,7 +177,13 @@ export func isValidRedirect(redirectUri as string) as bool {
         return ($u.host == "127.0.0.1" or $u.host == "[::1]") and portOk($u.port) and
             not strings.contains($u.path, "%");
     }
-    return regex.matches(APP_SCHEME, $scheme) and $u.host == "";
+    if ($u.port != "" or lists.contains(TAKEN_SCHEMES, $scheme)) {
+        return false;
+    }
+    if ($u.host == "") {
+        return regex.matches(DOMAIN_SCHEME, $scheme);
+    }
+    return regex.matches(APP_SCHEME, $scheme) and regex.matches(APP_HOST, $u.host);
 }
 
 # portOk reports whether a URI's port is a TCP port, 1 to 65535.
@@ -165,7 +197,7 @@ func portOk(port as string) {
  * fresh verifier and `state` each time). Open `url` of the result in the
  * user's browser, catch the redirect with `oauth.awaitCode` (a loopback
  * `httpd` server) or `oauth.codeFromRedirect`, then trade the code with
- * `oauth.exchangeCode` and hand the token to `userClient`.
+ * `exchangeCode` and hand the token to `userClient`.
  *
  * @param cfg {oauth.Config} settings from `userConfig`
  * @param redirectUri {string} a redirect URI registered in the Developer Dashboard
@@ -176,15 +208,161 @@ func portOk(port as string) {
  *   def srv as httpd.Server init httpd.listen("127.0.0.1:8000");
  *   def req as oauth.AuthRequest init spotify.authorize($cfg, "http://127.0.0.1:8000/callback");
  *   io.printf("open %s\n", $req.url);
- *   def tok as oauth.Token init oauth.exchangeCode($cfg, $req, oauth.awaitCode($req, $srv));
+ *   def tok as oauth.Token init spotify.exchangeCode($cfg, $req, oauth.awaitCode($req, $srv));
  */
 export func authorize(cfg as oauth.Config, redirectUri as string) as oauth.AuthRequest {
     if (not isValidRedirect($redirectUri)) {
         bad("Spotify takes an https redirect URI, http only on 127.0.0.1 or [::1] with a port " +
-            "(not localhost), or an app scheme such as com.example.app:/callback; got " +
+            "(not localhost), or an app scheme such as my-app-login://callback; got " +
             shownUrl($redirectUri));
     }
-    return oauth.authorize($cfg, $redirectUri);
+    if (coreTakes($redirectUri)) {
+        return oauth.authorize($cfg, $redirectUri);
+    }
+    return withRedirect(oauth.authorize($cfg, STAND_IN), $redirectUri);
+}
+
+# coreTakes reports whether core `oauth` accepts a redirect URI that
+# `isValidRedirect` accepts: all but an app scheme without a dot.
+func coreTakes(redirectUri as string) {
+    def scheme as string init strings.lower(uri.parse($redirectUri).scheme);
+    return lists.contains(["https", "http"], $scheme) or regex.matches(DOMAIN_SCHEME, $scheme);
+}
+
+# withRedirect is a sign-in with another redirect URI: core `oauth` takes only
+# app schemes named like a reverse domain, Spotify any. The verifier and state
+# stay, and the later steps read the URI from the request.
+func withRedirect(req as oauth.AuthRequest, redirectUri as string) {
+    def at as int init strings.indexOf($req.url, "?") + 1;
+    def params as map of string to string init uri.parseQuery($req.url[$at..]);
+    $params["redirect_uri"] = $redirectUri;
+    def out as oauth.AuthRequest init $req;
+    $out.url = $req.url[..$at] + uri.buildQuery($params);
+    $out.redirectUri = $redirectUri;
+    return $out;
+}
+
+/**
+ * Trade the code of a sign-in for the user's token, the last step after
+ * `authorize`. Works for every redirect URI `authorize` takes;
+ * `oauth.exchangeCode` refuses an app scheme without a dot
+ * (`my-app-login://callback`).
+ *
+ * @param cfg {oauth.Config} the settings `authorize` got
+ * @param req {oauth.AuthRequest} the sign-in, from `authorize`
+ * @param code {string} the code, from `oauth.codeFromRedirect` or `oauth.awaitCode`
+ * @return {oauth.Token} the token, for `userClient`
+ * @throws {oauth.OAuthError} kind "oauth" when the token endpoint refuses (`invalid_grant`, ...)
+ * @throws {SpotifyError} kind "spotify", reason `input` for an empty code or a redirect URI
+ *   Spotify refuses, `reply` for a malformed reply
+ * @example
+ *   def code as string init oauth.codeFromRedirect($req, $redirected);
+ *   def c as spotify.Client init spotify.userClient(
+ *       $cfg, spotify.exchangeCode($cfg, $req, $code));
+ */
+export func exchangeCode(
+    cfg as oauth.Config,
+    req as oauth.AuthRequest,
+    code as string) as oauth.Token {
+    if ($code == "") {
+        bad("the authorization code is empty");
+    }
+    if (not isValidRedirect($req.redirectUri)) {
+        bad("not a redirect URI Spotify takes: " + shownUrl($req.redirectUri));
+    }
+    if (coreTakes($req.redirectUri)) {
+        return oauth.exchangeCode($cfg, $req, $code);
+    }
+    if (not urlOk($cfg.tokenUrl)) {
+        bad("the token URL is not https (http only to this machine): " + shownUrl($cfg.tokenUrl));
+    }
+    def form as map of string to string init {
+        "grant_type": "authorization_code",
+        "code": $code,
+        "redirect_uri": $req.redirectUri,
+        "client_id": $cfg.clientId,
+        "code_verifier": $req.verifier
+    };
+    if ($cfg.clientSecret != "") {
+        $form["client_secret"] = $cfg.clientSecret;
+    }
+    # `once` reads only the client's options
+    def c as Client;
+    $c.options.tlsOptions = $cfg.tlsOptions;
+    def r as Reply init once(
+        $c,
+        "POST",
+        $cfg.tokenUrl,
+        {"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+        uri.buildQuery($form),
+        "the code exchange");
+    return tokenFromReply($r);
+}
+
+# tokenFromReply is the token in a token endpoint's reply, checked as core
+# `oauth` checks one; a refusal is an `oauth.OAuthError`.
+func tokenFromReply(r as Reply) {
+    def what as string init "the code exchange";
+    def node as json.Value;
+    try {
+        $node = json.decode($r.body);
+    } catch (e) {
+        if ($e.kind == "limit") {
+            throw $e;
+        }
+        $node = json.decode("null");
+    }
+    if ($r.status != 200) {
+        def code as string init plain(tokenField($node, "error"), REASON_SHOWN);
+        def why as string init plain(tokenField($node, "error_description"), REASON_SHOWN);
+        def message as string init "the token endpoint answered HTTP " +
+            convert.toString($r.status);
+        if ($code != "") {
+            $message = $code;
+        }
+        if ($why != "") {
+            $message = $message + ": " + $why;
+        }
+        throw oauth.OAuthError{
+            kind: "oauth",
+            message: $message,
+            errorCode: $code,
+            description: $why,
+            status: $r.status
+        };
+    }
+    def access as string init tokenField($node, "access_token");
+    def kind as string init tokenField($node, "token_type");
+    if ($access == "" or $kind == "") {
+        malformed($what, "no access_token or token_type");
+    }
+    def expiresAt as int init 0;
+    if (json.has($node, "/expires_in")) {
+        if (json.typeOf($node, "/expires_in") != "int" or
+            not regex.matches('^[1-9][0-9]{0,8}$', json.encode(json.get($node, "/expires_in")))) {
+            malformed($what, "expires_in is not a number of seconds");
+        }
+        $expiresAt = time.unix(time.now()) + json.asInt($node, "/expires_in");
+    }
+    return oauth.Token{
+        accessToken: $access,
+        tokenType: $kind,
+        refreshToken: tokenField($node, "refresh_token"),
+        scope: tokenField($node, "scope"),
+        expiresAt: $expiresAt,
+        idToken: "",
+        extra: {}
+    };
+}
+
+# tokenField is a string member of a token reply, "" when it is missing or not
+# a string.
+func tokenField(node as json.Value, name as string) {
+    if (json.typeOf($node) != "map" or not json.has($node, "/" + $name) or
+        json.typeOf($node, "/" + $name) != "string") {
+        return "";
+    }
+    return json.asString($node, "/" + $name);
 }
 
 # newClient builds a client on a fresh token store, its options checked.
