@@ -63,6 +63,7 @@ func testPlaylistWithALocalFile() {
     try {
         trackFrom(
             json.decode(strings.replace(TRACK, '"id":"0tGPJ0bkWOUmH7MEOR77qc"', '"id":null')),
+            "",
             "t");
         missed();
     } catch (e) {

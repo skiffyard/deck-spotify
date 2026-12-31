@@ -48,7 +48,7 @@ The optional last argument of `appClient`, `userClient` and
 | `market as string` | `""` | the market sent with catalog, library and playlist requests: `AT`, `from_token` or `""` for none |
 | `tokenFile as string` | `""` | where every renewed token is saved; `""` for nowhere |
 | `timeoutMs as int` | `TIMEOUT_MS` | idle timeout of each read |
-| `requestTimeoutMs as int` | `REQUEST_TIMEOUT_MS` | deadline of each request |
+| `requestTimeoutMs as int` | `REQUEST_TIMEOUT_MS` | deadline of each request, at most 9223372036854 |
 | `replyLimit as int` | `REPLY_LIMIT` | largest reply |
 | `maxItems as int` | `MAX_ITEMS` | most items with `most` 0 |
 | `maxAttempts as int` | `MAX_ATTEMPTS` | attempts of one request, 1 for none again |
@@ -77,7 +77,7 @@ negative one is refused; so is a bad URL or market, before any request.
 |---|---|
 | `kind as string` | always `"spotify"` |
 | `message as string` | `spotify: <request>: HTTP <status>: <detail>`, or what went wrong |
-| `reason as string` | `input` `reply` `bad-request` `auth` `forbidden` `premium` `no-device` `not-found` `rate-limited` `quota` `refused` |
+| `reason as string` | `input` `reply` `bad-request` `auth` `forbidden` `premium` `no-device` `not-found` `rate-limited` `quota` `refused` `token-file` |
 | `status as int` | the HTTP status; 0 when no reply was refused |
 | `detail as string` | Spotify's `error.message`, an echoed credential, token or secret `[redacted]`, cut to 300 printable ASCII characters; `""` for none |
 | `apiReason as string` | Spotify's `error.reason` (`QUOTA_EXCEEDED`, ...), cut to 80 printable ASCII characters; `""` for none |

@@ -114,6 +114,11 @@ new names first (`items`, `items.item`) and the old ones (`tracks`,
   refresh token is never sent twice, which a rotating service would refuse
   with `invalid_grant`. Other tasks' requests wait for the renewal too,
   which they need anyway.
+- **The token file is written under the same lock**, so it never falls behind
+  the store. When the save fails, the new token still goes into the store (the
+  old refresh token may be spent) and the call throws reason `token-file`
+  naming the path: a stale file means a new sign-in at the next start. A token
+  file belongs to one process; two would spend each other's refresh token.
 - **Options on the client, not builders.** `appClient`, `userClient` and
   `fromTokenFile` take an optional last `Options` (the API URL, market,
   token file, timeouts, caps, retries), checked before anything is sent.
@@ -130,7 +135,8 @@ new names first (`items`, `items.item`) and the old ones (`tracks`,
   nothing after a reply started. A quota 429 never.
 - **A wait budget, not only attempts.** A Retry-After past `maxWaitMs` ends
   the call with kind `"timeout"` at once, so a quota-like wait never hangs a
-  program.
+  program. A `Retry-After` that is not whole seconds ends the retries: the
+  deck does not guess a shorter wait than the one asked for.
 - **Paging by `most`.** `most` > 0 is a request for that many and never an
   error; `most` 0 is all, and more than `maxItems` is kind `"limit"`. The
   page size shrinks to `most` when fewer are wanted. A page without items
@@ -140,7 +146,9 @@ new names first (`items`, `items.item`) and the old ones (`tracks`,
   before anything is sent; batches over Spotify's limits are refused, not
   split, so a failed half never goes unnoticed.
 - **One struct per object.** `Track` also holds episodes (`kind`), so a
-  playlist, the queue and the player return one type.
+  playlist, the queue and the player return one type. There an object without
+  `type` is a malformed reply; where the endpoint returns tracks only it is a
+  track.
 
 ## Errors
 
@@ -186,10 +194,10 @@ order and records the method, path, query, Authorization header, content
 type and body of each request. Covered: request shapes of every endpoint,
 paging (next links, `most`, the `maxItems` limit, foreign and empty-page
 links), 401 renewal and its single retry, refresh-token rotation over two
-refreshes and into the token file, two tasks renewing one client's token
+refreshes and into the token file, a token file that cannot be written, two tasks renewing one client's token
 against a fake that refuses a rotated refresh token (one refresh), a
 renewal finding its stale token already replaced, client credentials renewal, 429 with and
-without Retry-After, the wait budget, attempts running out, the quota 429,
+without Retry-After, a Retry-After too long or unreadable, the wait budget, attempts running out, the quota 429,
 GET-only 5xx retries, a connection refused before sending, the request
 deadline and reply cap, player 403 and 404, PKCE (the URL's challenge
 against SHA-256 of the verifier, checked on the RFC 7636 appendix B vector),
@@ -204,7 +212,8 @@ was available. The deck has not been run against the live service.
 ## Known limitations and open questions
 
 - Client credentials in the body rather than a Basic header: untested live.
-- The `Retry-After` HTTP-date form is not read; Spotify sends seconds.
+- The `Retry-After` HTTP-date form is not read, and stops the retries; Spotify
+  sends seconds.
 - 403 on a player route also covers a missing scope and a restricted
   device; Spotify's answer does not tell them apart by status.
 - Shows, episodes and audiobooks have no typed lookups.

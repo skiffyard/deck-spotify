@@ -42,6 +42,7 @@
  *       io.printf("%s  %s\n", $t.name, $t.externalUrl);
  *   }
  */
+use channel;
 use convert;
 use encoding;
 use json;

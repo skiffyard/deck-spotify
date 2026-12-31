@@ -66,7 +66,7 @@ func searched(c as Client, query as string, kind as string, most as int) {
 export func searchTracks(c as Client, query as string, most as int) as list of Track {
     def out as list of Track init [];
     for (def v in searched($c, $query, "track", $most)) {
-        $out[] = trackFrom($v, "search");
+        $out[] = trackFrom($v, "track", "search");
     }
     return $out;
 }
@@ -150,7 +150,7 @@ func several(c as Client, path as string, ids as list of string, most as int, wh
  *   def t as spotify.Track init spotify.track($c, "11dFghVXANMlKmJXsNCbNl");
  */
 export func track(c as Client, id as string) as Track {
-    return trackFrom(lookup($c, "/tracks", $id, "track"), "track");
+    return trackFrom(lookup($c, "/tracks", $id, "track"), "track", "track");
 }
 
 /**
@@ -164,7 +164,7 @@ export func track(c as Client, id as string) as Track {
 export func tracks(c as Client, ids as list of string) as list of Track {
     def out as list of Track init [];
     for (def v in several($c, "/tracks", $ids, 50, "track")) {
-        $out[] = trackFrom($v, "tracks");
+        $out[] = trackFrom($v, "track", "tracks");
     }
     return $out;
 }
@@ -214,7 +214,7 @@ export func albumTracks(c as Client, id as string, most as int) as list of Track
         queryOf(marketed($c, $params));
     def out as list of Track init [];
     for (def v in collect($c, $route, "", $most)) {
-        $out[] = trackFrom($v, "album tracks");
+        $out[] = trackFrom($v, "track", "album tracks");
     }
     return $out;
 }

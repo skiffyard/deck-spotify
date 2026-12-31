@@ -384,12 +384,17 @@ func albumFrom(v as json.Value, local as bool, what as string) {
 }
 
 # trackFrom reads a track or episode object. A local file (`is_local`) has
-# no id, and neither have its album and artists.
-func trackFrom(v as json.Value, what as string) {
+# no id, and neither have its album and artists. `fallback` is the kind of an
+# object without `type`: "track" where the endpoint returns tracks only, ""
+# (refused) where an episode may stand.
+func trackFrom(v as json.Value, fallback as string, what as string) {
     object($v, "", $what);
     def kind as string init text($v, "/type", $what);
     if ($kind == "") {
-        $kind = "track";
+        $kind = $fallback;
+    }
+    if ($kind == "") {
+        malformed($what, "an item without a type");
     }
     if ($kind != "track" and $kind != "episode") {
         malformed($what, "an item of type " + shown($kind) + " where a track or episode belongs");
@@ -463,7 +468,7 @@ func playlistItemFrom(v as json.Value, what as string) {
         if ($local and json.typeOf($item, "/is_local") == "missing") {
             $item = json.set($item, "/is_local", json.scalar(true));
         }
-        $t = trackFrom($item, $what);
+        $t = trackFrom($item, "", $what);
     } elseif (json.typeOf($v, $ptr) != "null" and json.typeOf($v, $ptr) != "missing") {
         malformed($what, $ptr + " is not an object");
     }

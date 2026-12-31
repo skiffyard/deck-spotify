@@ -24,6 +24,9 @@ export def const TIMEOUT_MS as int init 30000;
 /** How long one request may take in all, in milliseconds. */
 export def const REQUEST_TIMEOUT_MS as int init 60000;
 
+# The longest deadline `task.waitTimeout` takes, and the longest sleep.
+def const MAX_TIMER_MS as int init 9223372036854;
+
 /** Attempts of one request: a rate-limited one, a GET answered 5xx, one never sent. */
 export def const MAX_ATTEMPTS as int init 5;
 
@@ -51,7 +54,8 @@ export def const MAX_PAGES as int init 1000;
  *   answers with what is playable there: an ISO 3166-1 alpha-2 code (`AT`), `from_token` for the
  *   signed-in user's country, or "" for none
  * @field tokenFile {string} where every renewed token is saved (`oauth.save`: owner-only,
- *   replaced atomically); "" for nowhere
+ *   replaced atomically); "" for nowhere. One file belongs to one process: another would keep a
+ *   refresh token this one has already spent
  * @field timeoutMs {int} the idle timeout of each request
  * @field requestTimeoutMs {int} the deadline of each request
  * @field replyLimit {int} the largest reply, in bytes
@@ -107,7 +111,8 @@ export def struct Client {
  * @field kind {string} always `"spotify"` (`ERROR_KIND`)
  * @field message {string} `spotify: <request>: HTTP <status>: <detail>`, or what went wrong
  * @field reason {string} what failed, one word: `input`, `reply`, `bad-request`, `auth`,
- *   `forbidden`, `premium`, `no-device`, `not-found`, `rate-limited`, `quota` or `refused`
+ *   `forbidden`, `premium`, `no-device`, `not-found`, `rate-limited`, `quota`, `refused` or
+ *   `token-file` (a renewed token could not be saved)
  * @field status {int} the HTTP status; 0 when the failure is not a refused request
  * @field detail {string} Spotify's `error.message` (or the accounts service's `error` and
  *   `error_description`), cleaned: an echoed `Bearer` / `Basic` credential, token or client
@@ -154,8 +159,10 @@ def const ROUTE_SHOWN as int init 200;
 # The longest single wait between attempts without a Retry-After.
 def const MAX_BACKOFF_MS as int init 30000;
 
-# A Retry-After of whole seconds.
-def const SECONDS_PATTERN as string init '^[0-9]{1,7}$';
+# A Retry-After of whole seconds, and the longest one read (its milliseconds
+# still fit an int); a longer one counts as this.
+def const SECONDS_PATTERN as string init '^[0-9]+$';
+def const MAX_RETRY_AFTER_S as int init 999999999999999;
 
 # White space and control characters, which no URL, id or token holds.
 def const SPACE_OR_CONTROL as string init '[\x00-\x20\x7f-\x9f]';
@@ -297,18 +304,31 @@ func headerOf(headers as map of string to string, name as string) {
     return "";
 }
 
-# hasRetryAfter reports whether a reply names a wait in whole seconds (an
-# HTTP date is not used).
+# hasRetryAfter reports whether a reply names a wait, readable or not.
 func hasRetryAfter(headers as map of string to string) {
+    return maps.has($headers, "retry-after");
+}
+
+# readsRetryAfter reports whether a reply's Retry-After is in whole seconds
+# (an HTTP date is not read).
+func readsRetryAfter(headers as map of string to string) {
     return regex.matches(SECONDS_PATTERN, strings.trim(headerOf($headers, "retry-after")));
 }
 
-# retryAfterMs is a reply's Retry-After in milliseconds; 0 without one.
+# retryAfterMs is a reply's Retry-After in milliseconds, at most
+# MAX_RETRY_AFTER_S; 0 without a readable one.
 func retryAfterMs(headers as map of string to string) {
-    if (not hasRetryAfter($headers)) {
+    if (not readsRetryAfter($headers)) {
         return 0;
     }
-    return convert.toInt(strings.trim($headers["retry-after"])) * 1000;
+    def digits as string init regex.replace('^0+', strings.trim($headers["retry-after"]), "");
+    if ($digits == "") {
+        return 0;
+    }
+    if (len($digits) > 15) {
+        return MAX_RETRY_AFTER_S * 1000;
+    }
+    return convert.toInt($digits) * 1000;
 }
 
 # redacted is text from the service with every secret it may echo replaced:
@@ -408,9 +428,18 @@ func checkMarket(market as string) {
     return $market;
 }
 
+# checkRequestTimeout refuses a deadline `task.waitTimeout` cannot keep.
+func checkRequestTimeout(ms as int) {
+    if ($ms < 0 or ($ms > MAX_TIMER_MS and $ms != math.MAX_INT)) {
+        bad("Options.requestTimeoutMs is 0 to " + convert.toString(MAX_TIMER_MS) +
+            ", or math.MAX_INT for no deadline, got " + convert.toString($ms));
+    }
+    return $ms;
+}
+
 # checkedOptions refuses a client's options before anything is sent: an API
 # URL that would send the token in the clear or has a query, a malformed
-# market, a negative number. It returns them with the base URL trimmed.
+# market, a negative number, a deadline out of range. It returns them with the base URL trimmed.
 func checkedOptions(o as Options) {
     def out as Options init $o;
     if ($out.apiUrl == "") {
@@ -438,6 +467,7 @@ func checkedOptions(o as Options) {
                 convert.toString($fields[$k]));
         }
     }
+    checkRequestTimeout($o.requestTimeoutMs);
     return $out;
 }
 
@@ -496,6 +526,26 @@ func secretsOf(c as Client) {
     return [$t.accessToken, $t.refreshToken, $c.config.clientSecret];
 }
 
+# saveToken writes a renewed token to the token file and returns why it could
+# not, an Error with an empty kind when it could: a generic kind as it is, any
+# other failure as ERROR_KIND.
+func saveToken(path as string, t as oauth.Token) {
+    try {
+        oauth.save($path, $t);
+    } catch (e) {
+        def kind as string init ERROR_KIND;
+        if (lists.contains(["limit", "timeout", "closed", "cancelled"], $e.kind)) {
+            $kind = $e.kind;
+        }
+        return Error{
+            kind: $kind,
+            message: "the renewed token is not saved to \"" + plain($path, REASON_SHOWN) + "\": " +
+                plain($e.message, REASON_SHOWN)
+        };
+    }
+    return Error{kind: "", message: ""};
+}
+
 # renewed gets a new token (refresh, or client credentials for an
 # application), stores it and saves it to the token file, and returns the
 # stored token's text. `stale` is the stored text the caller found expired or
@@ -503,11 +553,16 @@ func secretsOf(c as Client) {
 # a second task that finds the same token stale waits there, then sees the
 # first one's renewal instead of the token it read and uses it, so one
 # refresh token is never sent twice (Spotify may rotate it, and the second
-# use would be refused with `invalid_grant`). `oauth.refresh` keeps the old
-# refresh token only when the reply carries none.
+# use would be refused with `invalid_grant`). The save is under the same lock,
+# so the file never falls behind the store. A failed save still stores the
+# token, the only good one now, and is thrown after the update; the channel
+# carries it out of the callback, whose captures are copies. `oauth.refresh`
+# keeps the old refresh token only when the reply carries none.
 func renewed(c as Client, stale as string) {
     def cfg as oauth.Config init $c.config;
     def appOnly as bool init $c.appOnly;
+    def path as string init $c.tokenFile;
+    def unsaved as channel of Error init channel.make(1);
     def after as map of string to string init kv.update(
         $c.tokens,
         [TOKEN_KEY],
@@ -526,13 +581,23 @@ func renewed(c as Client, stale as string) {
                     "auth",
                     "the access token expired and there is no refresh token: sign in again");
             }
-            return kv.Update{set: {TOKEN_KEY: json.encode(checkToken($fresh))}, delete: [], ttl: 0};
+            checkToken($fresh);
+            if ($path != "") {
+                def failure as Error init saveToken($path, $fresh);
+                if ($failure.kind != "") {
+                    channel.send($unsaved, $failure);
+                }
+            }
+            return kv.Update{set: {TOKEN_KEY: json.encode($fresh)}, delete: [], ttl: 0};
         });
-    def text as string init $after[TOKEN_KEY];
-    if ($text != $stale and $c.tokenFile != "") {
-        oauth.save($c.tokenFile, tokenOf($text));
+    if (channel.size($unsaved) > 0) {
+        def failure as Error init channel.recv($unsaved);
+        if ($failure.kind != ERROR_KIND) {
+            throw Error{kind: $failure.kind, message: "spotify: " + $failure.message};
+        }
+        fail("token-file", $failure.message);
     }
-    return $text;
+    return $after[TOKEN_KEY];
 }
 
 # canRenew reports whether the client can get a new token.
@@ -559,10 +624,10 @@ func nowMs() {
     return time.unixMilliseconds(time.now());
 }
 
-# sleepMs waits.
+# sleepMs waits, at most MAX_TIMER_MS.
 func sleepMs(ms as int) {
     if ($ms > 0) {
-        time.sleep(time.fromMilliseconds($ms));
+        time.sleep(time.fromMilliseconds(math.min($ms, MAX_TIMER_MS)));
     }
 }
 
@@ -615,7 +680,10 @@ func once(
         maxBytes: setting($c.options.replyLimit, REPLY_LIMIT),
         tlsOptions: $c.options.tlsOptions
     };
-    def total as int init setting($c.options.requestTimeoutMs, REQUEST_TIMEOUT_MS);
+    # checked again: a copy of a client may have had its options changed
+    def total as int init checkRequestTimeout(setting(
+        $c.options.requestTimeoutMs,
+        REQUEST_TIMEOUT_MS));
     def t as task of http.BytesResponse init spawn {
         return http.sendBytes($method, $url, $headers, encoding.encode("utf-8", $body), $o);
     };
@@ -627,15 +695,15 @@ func once(
             $r = task.waitTimeout($t, $total);
         }
     } catch (e) {
+        def running as bool init not task.poll($t);
+        # no path leaves the request running (cancelling closes its socket)
+        task.cancel($t);
+        task.discard($t);
         if ($e.kind == "cancelled") {
-            task.cancel($t);
-            task.discard($t);
             throw $e;
         }
-        # still running: past the whole-request deadline (cancelling closes its socket)
-        if ($e.kind == "timeout" and not task.poll($t)) {
-            task.cancel($t);
-            task.discard($t);
+        # past the whole-request deadline
+        if ($e.kind == "timeout" and $running) {
             throw Error{
                 kind: "timeout",
                 message: "spotify: " + $what + ": no reply within " + convert.toString($total) +
@@ -663,9 +731,10 @@ func once(
 }
 
 # waitBefore is the wait before the next attempt after `tries` attempts that
-# have waited `waited` ms so far, or -1 when the attempts are spent. Past the
-# client's wait budget it throws "timeout": the service asked for more time
-# than the caller allowed.
+# have waited `waited` ms so far, or -1 when the attempts are spent or the
+# reply names a wait the deck cannot read: a shorter wait than the one asked
+# for would hammer the service. Past the client's wait budget it throws
+# "timeout": the service asked for more time than the caller allowed.
 func waitBefore(
     c as Client,
     headers as map of string to string,
@@ -677,6 +746,9 @@ func waitBefore(
     }
     def wait as int init backoffMs($c, $tries);
     if (hasRetryAfter($headers)) {
+        if (not readsRetryAfter($headers)) {
+            return -1;
+        }
         $wait = retryAfterMs($headers);
     }
     def budget as int init setting($c.options.maxWaitMs, MAX_WAIT_MS);

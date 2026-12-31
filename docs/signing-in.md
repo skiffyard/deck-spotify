@@ -116,5 +116,9 @@ Storing the token is the caller's job:
 | your own store | `token(c)` after the calls, and save its `refreshToken` |
 
 The file is written by `oauth.save`: owner-only (0600), replaced atomically.
+It belongs to one process: two on the same file spend each other's refresh
+token. A renewal that cannot be saved throws reason `token-file`; see
+[Errors and limits](errors.md#reasons).
+
 When a user disconnects your app, delete their token (Spotify's terms ask for
 it).

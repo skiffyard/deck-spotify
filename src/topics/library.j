@@ -39,7 +39,7 @@ export func savedTracks(c as Client, most as int) as list of SavedTrack {
     for (def v in collect($c, "/me/tracks" + queryOf(marketed($c, $params)), "", $most)) {
         $out[] = SavedTrack{
             addedAt: text($v, "/added_at", "saved tracks"),
-            track: trackFrom(object($v, "/track", "saved tracks"), "saved tracks")
+            track: trackFrom(object($v, "/track", "saved tracks"), "track", "saved tracks")
         };
     }
     return $out;

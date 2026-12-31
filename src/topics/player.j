@@ -121,7 +121,7 @@ func playbackFrom(v as json.Value, what as string) {
     $p.contextUri = text($v, "/context/uri", $what);
     $p.kind = text($v, "/currently_playing_type", $what);
     if (json.typeOf($v, "/item") == "map") {
-        $p.item = trackFrom(json.get($v, "/item"), $what);
+        $p.item = trackFrom(json.get($v, "/item"), "", $what);
     }
     return $p;
 }
@@ -186,7 +186,7 @@ export func queue(c as Client) as list of Track {
     def v as json.Value init api($c, "GET", "/me/player/queue", "");
     def out as list of Track init [];
     for (def n in listOf(object($v, "", "queue"), "/queue", "GET /me/player/queue")) {
-        $out[] = trackFrom($n, "queue");
+        $out[] = trackFrom($n, "", "queue");
     }
     return $out;
 }
@@ -215,7 +215,7 @@ export func recentlyPlayed(c as Client, most as int) as list of Played {
     for (def v in collect($c, $route, "", $want)) {
         $out[] = Played{
             playedAt: text($v, "/played_at", "recently played"),
-            track: trackFrom(object($v, "/track", "recently played"), "recently played"),
+            track: trackFrom(object($v, "/track", "recently played"), "track", "recently played"),
             contextUri: text($v, "/context/uri", "recently played")
         };
     }

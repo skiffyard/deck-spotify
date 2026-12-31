@@ -134,6 +134,36 @@ func testOptionsRefuseNegatives() {
     finish($f);
 }
 
+func testOptionsRefuseADeadlineOutOfRange() {
+    def f as Fake init fake([]);
+    def o as Options;
+    $o.requestTimeoutMs = 9223372036855;
+    try {
+        authedWith($f, $o);
+        missed();
+    } catch (e) {
+        isInput($e);
+        testing.assertContains($e.message, "requestTimeoutMs");
+    }
+    # a client's options changed by hand are checked before the write is sent
+    def c as Client init authed($f);
+    $c.options.requestTimeoutMs = 9223372036855;
+    try {
+        skipToNext($c, "");
+        missed();
+    } catch (e) {
+        isInput($e);
+    }
+    testing.assertEqual(len(finish($f)), 0);
+    for (def ms in [9223372036854, math.MAX_INT]) {
+        def g as Fake init fake([ok(USER)]);
+        def wide as Options init quick();
+        $wide.requestTimeoutMs = $ms;
+        me(authedWith($g, $wide));
+        finish($g);
+    }
+}
+
 func testMarket() {
     def later as int init time.unix(time.now()) + 3600;
     def cfg as oauth.Config init cfgOfUrl("https://accounts.example.org");
@@ -439,6 +469,27 @@ func testRenewedTokenIsSavedToTheFile() {
     fs.removeAll($dir);
 }
 
+func testAFailedSaveNamesTheFileAndKeepsTheToken() {
+    def dir as string init fs.makeTempDir(os.tempDir(), "spotify-test-");
+    def path as string init $dir + "/gone/token.json";
+    def f as Fake init fake([refusal(401, "expired"), tokenReply("at-2", "rt-2"), ok(USER)]);
+    def c as Client init authedWith($f, Options{tokenFile: $path});
+    try {
+        me($c);
+        missed();
+    } catch (e) {
+        testing.assertEqual(spOf($e).reason, "token-file");
+        testing.assertContains($e.message, $path);
+        testing.assertFalse(strings.contains($e.message, "at-2"));
+        testing.assertFalse(strings.contains($e.message, "rt-2"));
+    }
+    # the rotated token is in the store, and the next call uses it
+    testing.assertEqual(token($c).refreshToken, "rt-2");
+    me($c);
+    testing.assertEqual(finish($f)[2].auth, "Bearer at-2");
+    fs.removeAll($dir);
+}
+
 func testTokenWithoutAccessTokenIsRefused() {
     def f as Fake init fake([]);
     try {
@@ -493,6 +544,43 @@ func testRateLimitPastTheWaitBudgetIsATimeout() {
     # it gave up at once instead of sleeping
     testing.assertTrue(nowMs() - $started < 5000);
     testing.assertEqual(len(finish($f)), 1);
+}
+
+# The longest waits are read too: a wait past the budget ends the call, and
+# is reported.
+func testLongRetryAfterIsNotIgnored() {
+    for (def seconds in ["100000000", "99999999999999999999"]) {
+        def f as Fake init fake([throttled($seconds)]);
+        try {
+            skipToNext(authed($f), "");
+            missed();
+        } catch (e) {
+            testing.assertEqual($e.kind, "timeout");
+        }
+        testing.assertEqual(len(finish($f)), 1);
+    }
+    testing.assertEqual(retryAfterMs({"retry-after": " 100000000 "}), 100000000000);
+    testing.assertEqual(retryAfterMs({"retry-after": "0000000000000000007"}), 7000);
+    testing.assertEqual(retryAfterMs({"retry-after": "0"}), 0);
+    testing.assertEqual(
+        retryAfterMs({"retry-after": "99999999999999999999"}),
+        MAX_RETRY_AFTER_S * 1000);
+    testing.assertEqual(retryAfterMs({}), 0);
+}
+
+# A wait the deck cannot read is not replaced by a shorter one.
+func testAnUnreadRetryAfterStopsTheRetry() {
+    for (def value in ["Wed, 21 Oct 2026 07:28:00 GMT", "-1", "1.5", "soon"]) {
+        def f as Fake init fake([throttled($value)]);
+        try {
+            me(authed($f));
+            missed();
+        } catch (e) {
+            testing.assertEqual(spOf($e).reason, "rate-limited");
+            testing.assertEqual($e.retryAfter, 0);
+        }
+        testing.assertEqual(len(finish($f)), 1);
+    }
 }
 
 func testRateLimitAttemptsRunOut() {

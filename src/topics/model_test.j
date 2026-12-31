@@ -64,7 +64,7 @@ func testCheckUris() {
 }
 
 func testTrackDecoder() {
-    def t as Track init trackFrom(json.decode(TRACK), "t");
+    def t as Track init trackFrom(json.decode(TRACK), "", "t");
     testing.assertEqual($t.kind, "track");
     testing.assertEqual($t.id, "11dFghVXANMlKmJXsNCbNl");
     testing.assertEqual($t.name, "Cut To The Feeling");
@@ -79,7 +79,7 @@ func testTrackDecoder() {
 }
 
 func testEpisodeDecoder() {
-    def t as Track init trackFrom(json.decode(EPISODE), "e");
+    def t as Track init trackFrom(json.decode(EPISODE), "", "e");
     testing.assertEqual($t.kind, "episode");
     testing.assertEqual($t.id, "512ojhOuo1ktJprKbVcKyQ");
     testing.assertEqual($t.album.id, "");
@@ -90,6 +90,7 @@ func testLocalTrackHasNoId() {
     def t as Track init trackFrom(
         json.decode('{"id":null,"name":"Demo","type":"track",' +
             '"uri":"spotify:local:Me:Demo:Demo:180","is_local":true,"duration_ms":180000}'),
+        "",
         "l");
     testing.assertTrue($t.isLocal);
     testing.assertEqual($t.id, "");
@@ -109,18 +110,48 @@ func testDecodersNeedNoRemovedFields() {
 
 func testDecodersRefuseWrongTypes() {
     for (def badJson in [
-        '{"id":"x","name":3}',
-        '{"name":"no id"}',
-        '{"id":"x","duration_ms":-1}',
+        '{"id":"x","type":"track","name":3}',
+        '{"type":"track","name":"no id"}',
+        '{"id":"x","type":"track","duration_ms":-1}',
         '{"id":"x","type":"album"}',
         '[]'
     ]) {
         try {
-            trackFrom(json.decode($badJson), "t");
+            trackFrom(json.decode($badJson), "", "t");
             missed();
         } catch (e) {
             testing.assertEqual(spOf($e).reason, "reply");
         }
+    }
+}
+
+func testAMissingTypeIsRefusedWhereAnEpisodeMayStand() {
+    def bare as string init '{"id":"x","name":"n"}';
+    testing.assertEqual(trackFrom(json.decode($bare), "track", "t").kind, "track");
+    def seen as list of string init [];
+    try {
+        playlistItemFrom(json.decode('{"item":' + $bare + '}'), "p");
+    } catch (e) {
+        testing.assertEqual(spOf($e).reason, "reply");
+        $seen[] = $e.message;
+    }
+    try {
+        playbackFrom(json.decode('{"item":' + $bare + '}'), "n");
+    } catch (e) {
+        testing.assertEqual(spOf($e).reason, "reply");
+        $seen[] = $e.message;
+    }
+    def f as Fake init fake([ok('{"queue":[' + $bare + ']}')]);
+    try {
+        queue(authed($f));
+    } catch (e) {
+        testing.assertEqual(spOf($e).reason, "reply");
+        $seen[] = $e.message;
+    }
+    finish($f);
+    testing.assertEqual(len($seen), 3);
+    for (def m in $seen) {
+        testing.assertContains($m, "an item without a type");
     }
 }
 
